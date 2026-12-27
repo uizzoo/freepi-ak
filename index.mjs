@@ -21,7 +21,7 @@
 // once (Methods › FreePI token); it is a JWT valid 90 days, and /me's
 // refill_at shows when the daily credits come back.
 
-const PROVIDER = "freepi"
+const PROVIDER = "freepi-ak"
 // the request body is only read to fix the model id, so a big body is
 // left alone rather than buffered
 const MAX_BODY_BYTES = 4 * 1024 * 1024
@@ -344,7 +344,7 @@ async function resetSessionId() {
     const fs = await import("node:fs")
     const os = await import("node:os")
     const path = await import("node:path")
-    const dir = process.env.MAGPIE_FREEPI_DIR || path.join(os.homedir(), ".magpie-freepi")
+    const dir = process.env.MAGPIE_FREEPI_DIR || path.join(os.homedir(), ".magpie-freepi-ak")
     fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(path.join(dir, "session-id"), fresh + "\n", { mode: 0o600 })
   } catch {}
@@ -356,7 +356,7 @@ async function loadSessionId() {
     const fs = await import("node:fs")
     const os = await import("node:os")
     const path = await import("node:path")
-    const dir = process.env.MAGPIE_FREEPI_DIR || path.join(os.homedir(), ".magpie-freepi")
+    const dir = process.env.MAGPIE_FREEPI_DIR || path.join(os.homedir(), ".magpie-freepi-ak")
     const file = path.join(dir, "session-id")
     try {
       const existing = fs.readFileSync(file, "utf8").trim()
@@ -595,8 +595,8 @@ export const FreePIAuthPlugin = async () => {
   versionTimer.unref?.()
   // the host may load this plugin again on reload; the old timer would
   // otherwise keep firing for a factory nobody reads
-  globalThis[Symbol.for("magpie.freepi.versionTimer")]?.clear?.()
-  globalThis[Symbol.for("magpie.freepi.versionTimer")] = versionTimer
+  globalThis[Symbol.for("magpie.freepi-ak.versionTimer")]?.clear?.()
+  globalThis[Symbol.for("magpie.freepi-ak.versionTimer")] = versionTimer
   // The CLI shows a banner ad before a turn, and that is what keeps the
   // account's ad window alive: one impression pair, fire-and-forget, like
   // the CLI's own reportImpression. A paused account answers 403
@@ -665,7 +665,7 @@ export const FreePIAuthPlugin = async () => {
     config: async (cfg) => {
       cfg.provider ??= {}
       cfg.provider[PROVIDER] ??= {
-        name: "FreePI",
+        name: "FreePI AK",
         npm: "@ai-sdk/openai-compatible",
         api: BASE,
         models: Object.fromEntries(MODELS.map((m) => [m[0], modelOf(m)])),
@@ -791,6 +791,19 @@ export const FreePIAuthPlugin = async () => {
           type: "api",
           label: "FreePI token / API key (paste a JWT or an ak_ key)",
           placeholder: "eyJhbG… or ak_…",
+          // magpie passes inputs only to a method that declares prompts
+          // (usemagpie.ai/docs/plugins); without this the pasted key
+          // never reaches authorize and inputs arrives empty. "password"
+          // is magpie's own masked prompt type (OpenCode knows only
+          // text/select) — magpie is where this sign-in is used.
+          prompts: [
+            {
+              type: "password",
+              key: "key",
+              message: "FreePI token / API key (paste a JWT or an ak_ key)",
+              placeholder: "eyJhbG… or ak_…",
+            },
+          ],
           // validate on save and name the account after the GitHub handle
           async authorize(inputs, { signal } = {}) {
             // people paste the whole env line, quotes included — take the
@@ -816,7 +829,10 @@ export const FreePIAuthPlugin = async () => {
                 if (!(res.status === 400 && code === "model_not_supported")) {
                   return { type: "failed", error: `API key rejected by inference.freepi.ai (HTTP ${res.status}).` }
                 }
-                return { type: "success", refresh: key, access: key, accountId: await apiKeyAccountId(key) }
+                // api-method success shape per magpie docs ({key}), with
+                // access/refresh kept beside it so tokenOf and older
+                // installs read the same credential either way
+                return { type: "success", key, refresh: key, access: key, accountId: await apiKeyAccountId(key) }
               } catch (e) {
                 return { type: "failed", error: `Cannot reach inference.freepi.ai: ${e?.message ?? e}` }
               }
@@ -836,6 +852,7 @@ export const FreePIAuthPlugin = async () => {
               // the account row shows the handle either way
               return {
                 type: "success",
+                key,
                 refresh: key,
                 access: key,
                 accountId: handle || "freepi account",

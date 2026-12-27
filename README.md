@@ -1,5 +1,6 @@
-# freepi — FreePI (freepi.ai) provider plugin for magpie / OpenCode
+# freepi-ak — FreePI (freepi.ai) provider plugin for magpie / OpenCode
 
+> This fork registers as provider **freepi-ak**, so it coexists with the original **freepi** plugin instead of overwriting it; accounts are kept separate. Models appear as `freepi-ak/<model>`.
 [magpie](https://usemagpie.ai) / OpenCode provider plugin that turns your
 own FreePI account's free daily credits into a provider every agent can
 use: no Worker, no deployment, your token straight to api.freepi.ai.
@@ -20,8 +21,8 @@ or from a terminal:
 
 ```sh
 magpie plugin add github:uizzoo/freepi-magpie-plugin
-magpie plugin login freepi   # choose the GitHub device sign-in
-magpie provider test freepi  # ✓ chat · glm-5.3-flash
+magpie plugin login freepi-ak   # choose the GitHub device sign-in
+magpie provider test freepi-ak  # ✓ chat · glm-5.3-flash
 ```
 
 Installed this way, updates are one click: a push to `main` shows the
@@ -30,10 +31,10 @@ update dot on Plugins → Update all.
 **OpenCode**: add the repository to `plugin` in `opencode.json`:
 
 ```json
-{ "plugin": { "freepi": "github:uizzoo/freepi-magpie-plugin" } }
+{ "plugin": { "freepi-ak": "github:uizzoo/freepi-magpie-plugin" } }
 ```
 
-or a cloned folder: `{ "plugin": { "freepi": "/absolute/path/to/freepi-magpie-plugin" } }`
+or a cloned folder: `{ "plugin": { "freepi-ak": "/absolute/path/to/freepi-magpie-plugin" } }`
 
 ## Sign in
 
@@ -54,7 +55,7 @@ feature, not plugin code — set a per-account SOCKS5/HTTP proxy in the
 account's settings, and every request this plugin makes for that account
 inherits it automatically (same design as the zcode plugin).
 
-**A terminal (OpenCode)**: `magpie plugin login freepi` and choose the
+**A terminal (OpenCode)**: `magpie plugin login freepi-ak` and choose the
 same method; or paste a token you minted by hand:
 
 ```sh

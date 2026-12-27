@@ -1,7 +1,7 @@
 {
-  "name": "opencode-freepi-auth",
-  "version": "0.3.41",
-  "description": "OpenCode provider plugin: FreePI (freepi.ai) \u2014 GitHub device sign-in, pasted JWT, or official ak_ API key; free daily credits with ads warm-up and session-gate retry",
+  "name": "opencode-freepi-ak-auth",
+  "version": "0.3.43",
+  "description": "OpenCode provider plugin: FreePI AK (freepi.ai) — GitHub device sign-in, pasted JWT, or official ak_ API key; coexists with the original freepi plugin, accounts kept separate",
   "type": "module",
   "main": "./index.mjs",
   "files": [
@@ -22,7 +22,7 @@
     "url": "https://github.com/uizzoo/freepi-magpie-plugin"
   },
   "magpie": {
-    "name": "freepi",
+    "name": "freepi-ak",
     "icon": "https://freepi.ai/favicon.ico",
     "maxConcurrency": 4
   }
