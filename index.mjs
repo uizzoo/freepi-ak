@@ -203,6 +203,71 @@ function cleanToken(raw) {
   return text || null
 }
 
+// The host does not promise one shape for the paste method's inputs: it
+// may hand over the string itself, {key}/{value}, or wrap the answer in
+// its own prompt structure ({apiKey}, {token}, {prompts: {...}}, an
+// array of answers). A real magpie sign-in pasted an ak_ key and still
+// got "paste a JWT or an ak_ key" because only inputs.key/value were
+// read, so collect every string the host sent and prefer the one that
+// looks like a credential. Values are never logged or put in errors.
+function collectStrings(value, out, depth, seen) {
+  if (depth > 6 || value == null) return
+  if (typeof value === "string") {
+    out.push(value)
+    return
+  }
+  if (typeof value !== "object" || seen.has(value)) return
+  seen.add(value)
+  for (const item of Array.isArray(value) ? value : Object.values(value)) {
+    collectStrings(item, out, depth + 1, seen)
+  }
+}
+
+function extractPastedKey(inputs) {
+  // known field names first, so a mangled paste still reaches jwtShape's
+  // explanation instead of the generic "paste something" error
+  if (inputs && typeof inputs === "object" && !Array.isArray(inputs)) {
+    for (const field of ["key", "value", "apiKey", "token", "access"]) {
+      const key = cleanToken(inputs[field])
+      if (key) return key
+    }
+  }
+  const strings = []
+  collectStrings(inputs, strings, 0, new Set())
+  const cleaned = strings.map(cleanToken).filter(Boolean)
+  // a credential, possibly still wrapped as an env line or Bearer prefix
+  // (cleanToken has already unwrapped those)
+  const credential = cleaned.find((key) => isApiKey(key) || key.startsWith("eyJ"))
+  if (credential) return credential
+  // a bare string is the paste itself, whatever shape it is in
+  if (typeof inputs === "string") return cleaned[0] ?? null
+  return null
+}
+
+// Key names and types only — never values — so a host shape this plugin
+// still cannot read can be identified from the error the user sees.
+function describeInputsShape(value, depth = 0) {
+  if (value == null) return `type: ${value === null ? "null" : "undefined"}`
+  if (typeof value === "string") return `type: string len ${value.length}`
+  if (Array.isArray(value)) {
+    if (depth >= 2 || !value.length) return `type: array len ${value.length}`
+    return `type: array len ${value.length} [${value.slice(0, 4).map((item) => describeInputsShape(item, depth + 1)).join("; ")}]`
+  }
+  if (typeof value === "object") {
+    const keys = Object.keys(value).slice(0, 12)
+    if (!keys.length) return "keys: (none)"
+    const named = keys.map((name) => {
+      const label = name.length > 40 ? `${name.slice(0, 40)}…` : name
+      const inner = value[name]
+      return depth < 2 && inner && typeof inner === "object"
+        ? `${label}{${describeInputsShape(inner, depth + 1)}}`
+        : label
+    })
+    return `keys: ${named.join(",")}`
+  }
+  return `type: ${typeof value}`
+}
+
 // jwtShape names what is wrong with a pasted token before it is sent, so a
 // mangled paste (a full-width dash, a chat client's ellipsis, a line that
 // lost its tail) reads as a paste problem and not as a bad account.
@@ -728,10 +793,10 @@ export const FreePIAuthPlugin = async () => {
           placeholder: "eyJhbG… or ak_…",
           // validate on save and name the account after the GitHub handle
           async authorize(inputs, { signal } = {}) {
-            const raw = typeof inputs === "string" ? inputs : inputs?.key ?? inputs?.value
-            // people paste the whole env line, quotes included — take the JWT out
-            const key = cleanToken(raw)
-            if (!key) return { type: "failed", error: "Paste the free-pi CLI's JWT (eyJ…) or an official API key (ak_…)." }
+            // people paste the whole env line, quotes included — take the
+            // credential out, whatever shape the host wrapped it in
+            const key = extractPastedKey(inputs)
+            if (!key) return { type: "failed", error: `Paste the free-pi CLI's JWT (eyJ…) or an official API key (ak_…). (inputs shape: ${describeInputsShape(inputs)})` }
             if (isApiKey(key)) {
               // official API key: no /me on the inference host, and its
               // /models answers 200 even for an invalid key (verified
