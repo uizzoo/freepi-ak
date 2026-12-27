@@ -924,9 +924,9 @@ export const FreePIAuthPlugin = async () => {
                   let body = null
                   try { body = JSON.parse(await first.clone().text()) } catch {}
                   if (!body || typeof body !== "object") return send(await first.clone().text().catch(() => ""))
-                  // the inference host serves only AK_MODEL for ak keys;
-                  // also fills the model in when the request omits it
-                  if (body.model !== AK_MODEL) body = { ...body, model: AK_MODEL }
+                  // the model id passes through as asked; AK_MODEL only
+                  // fills in when the request omits it
+                  if (!body.model) body = { ...body, model: AK_MODEL }
                   // streaming passes through untouched: consent/sponsored
                   // handling needs the whole JSON answer
                   if (body.stream || !Array.isArray(body.messages)) return send(JSON.stringify(body))
@@ -1121,10 +1121,35 @@ export const FreePIAuthPlugin = async () => {
         const token = tokenOf(auth)
         if (!token) return provider.models
         if (isApiKey(token)) {
-          // ak keys are served AK_MODEL only; every other id maps onto
-          // it in the loader, so list just that one
-          const base = provider.models[AK_MODEL] ?? modelOf(MODELS.find((m) => m[0] === AK_MODEL))
-          return { [AK_MODEL]: { ...base, id: AK_MODEL, name: "DeepSeek V4.1 Flash (ak_ key)", api: { id: AK_MODEL, url: INFERENCE_BASE, npm: "@ai-sdk/openai-compatible" } } }
+          // the inference host's own catalog decides what an ak key can
+          // run (today just AK_MODEL); list whatever it names, so models
+          // added upstream show up without a plugin update. A failed
+          // read falls back to AK_MODEL alone.
+          const donor = provider.models["particle"] ?? provider.models[AK_MODEL]
+            ?? modelOf(MODELS.find((m) => m[0] === AK_MODEL))
+          const shape = (id, name) => ({
+            ...(donor ?? {}),
+            id,
+            name,
+            limit: { context: contextOf(id), output: donor?.limit?.output ?? LIMIT.output },
+            tool_call: donor?.tool_call ?? true,
+            reasoning: !NO_REASONING.has(id),
+            variants: EFFORT.has(id) ? VARIANTS : {},
+            api: { id, url: INFERENCE_BASE, npm: "@ai-sdk/openai-compatible" },
+          })
+          try {
+            const res = await fetch(`${INFERENCE_BASE}/models`, {
+              headers: { authorization: `Bearer ${token}` },
+            })
+            if (res.ok) {
+              const body = await res.json()
+              const list = (body.data ?? []).filter((m) => m && m.id)
+              if (list.length) {
+                return Object.fromEntries(list.map((m) => [m.id, shape(m.id, m.name ?? m.id)]))
+              }
+            }
+          } catch {}
+          return { [AK_MODEL]: shape(AK_MODEL, "DeepSeek V4.1 Flash (ak_ key)") }
         }
         try {
           const res = await fetch(`${ORIGIN}/client-version`, {

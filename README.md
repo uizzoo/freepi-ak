@@ -115,9 +115,11 @@ original JWT/GitHub device sign-in:
   each as its own account, alongside JWT accounts.
 - ak_ accounts talk to `https://inference.freepi.ai/v1` with plain
   OpenAI semantics — no ads warm-up, no CLI fingerprint headers.
-- The inference host serves only `deepseek-v4.1-flash` for ak_ keys;
-  other model ids are mapped onto it, and the model list shows just
-  that one. The quota card shows "quota unknown" (no `/me` there).
+- The ak_ model list is read live from the inference host's
+  `/v1/models` (today it names only `deepseek-v4.1-flash`), and the
+  requested model id is sent as-is — no mapping. Models added
+  upstream appear without a plugin update. The quota card shows
+  "quota unknown" (no `/me` there).
 - A first-message terms prompt is agreed to automatically ("I
   agree", once), and labelled Sponsored recommendation blocks /
   choice questions are stripped or auto-skipped (non-streaming;
