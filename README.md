@@ -14,13 +14,13 @@ a plain OpenAI-compatible endpoint — lives at
 **magpie (app)**: Plugins → Add a plugin → paste:
 
 ```sh
-github:uizzoo/freepi-magpie-plugin
+github:uizzoo/freepi-ak
 ```
 
 or from a terminal:
 
 ```sh
-magpie plugin add github:uizzoo/freepi-magpie-plugin
+magpie plugin add github:uizzoo/freepi-ak
 magpie plugin login freepi-ak   # choose the GitHub device sign-in
 magpie provider test freepi-ak  # ✓ chat · glm-5.3-flash
 ```
@@ -31,7 +31,7 @@ update dot on Plugins → Update all.
 **OpenCode**: add the repository to `plugin` in `opencode.json`:
 
 ```json
-{ "plugin": { "freepi-ak": "github:uizzoo/freepi-magpie-plugin" } }
+{ "plugin": { "freepi-ak": "github:uizzoo/freepi-ak" } }
 ```
 
 or a cloned folder: `{ "plugin": { "freepi-ak": "/absolute/path/to/freepi-magpie-plugin" } }`
