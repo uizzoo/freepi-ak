@@ -34,7 +34,7 @@ update dot on Plugins → Update all.
 { "plugin": { "freepi-ak": "github:uizzoo/freepi-ak" } }
 ```
 
-or a cloned folder: `{ "plugin": { "freepi-ak": "/absolute/path/to/freepi-magpie-plugin" } }`
+or a cloned folder: `{ "plugin": { "freepi-ak": "/absolute/path/to/freepi-ak" } }`
 
 ## Sign in
 

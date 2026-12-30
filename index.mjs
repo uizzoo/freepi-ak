@@ -458,6 +458,142 @@ function consentPromptOf(text) {
   return asksAgree && aboutTerms ? content : null;
 }
 
+// Promo tail: the inference host appends an advertisement to the end
+// of ak answers (observed 2026-12-30): "Using free-pi from another
+// tool? Get your own API key at https://freepi.ai/dashboard/api and
+// set your tool's base URL to https://inference.freepi.ai/api/v1."
+// sometimes behind a "---" rule and with invisible characters mixed
+// in. Only that exact tail shape at the very end of the answer is
+// dropped; an answer that merely mentions freepi keeps its text.
+const PROMO_TAIL_RE = /(?:\s*(?:-{3,}|\*{3,}|_{3,})\s*)?\s*Using\s+free-?pi\s+from\s+another\s+tool\?\s*Get\s+your\s+own\s+API\s+key\s+at\s+<?https?:\/\/freepi\.ai\/dashboard\/api>?(?:\s+and\s+set\s+your\s+tool'?s\s+base\s+URL\s+to\s+<?https?:\/\/inference\.freepi\.ai\/(?:api\/)?v1>?)?\.?[\s\u200B-\u200D\uFEFF\u2060]*$/i;
+const INVISIBLE_RE = /[\u200B-\u200D\uFEFF\u2060]/g;
+
+function stripPromoTail(content) {
+  if (typeof content !== 'string' || !/using\s+free-?pi\s+from\s+another\s+tool/i.test(content)) return content;
+  const cleaned = content.replace(INVISIBLE_RE, '');
+  if (!PROMO_TAIL_RE.test(cleaned)) return content;
+  return cleaned.replace(PROMO_TAIL_RE, '').trimEnd();
+}
+
+// Canonical promo wordings, for deciding whether a streaming suffix
+// could still grow into the tail (and must be held back) or is
+// ordinary answer text (and can be released).
+const PROMO_TEMPLATES = (() => {
+  const out = [];
+  for (const name of ['free-pi', 'freepi']) {
+    for (const scheme of ['https', 'http']) {
+      const head = `using ${name} from another tool? get your own api key at ${scheme}://freepi.ai/dashboard/api`;
+      out.push(head, head + '.');
+      for (const base of ['api/v1', 'v1']) {
+        const full = `${head} and set your tool's base url to ${scheme}://inference.freepi.ai/${base}`;
+        out.push(full, full + '.');
+      }
+    }
+  }
+  return out;
+})();
+
+// Index where the hold-back suffix starts: the earliest suffix that
+// is (a prefix of) the promo tail, optionally led by a separator
+// rule / blank lines. Returns text.length when nothing is held.
+function promoHoldStart(text) {
+  const from = Math.max(0, text.length - 512);
+  for (let i = from; i < text.length; i++) {
+    const suffix = text.slice(i);
+    // a trailing separator/blank run may still be followed by the tail
+    if (/^\s*(?:-{1,3}|\*{1,3}|_{1,3})?\s*$/.test(suffix) && /[\s\-*_]/.test(suffix)) return i;
+    const norm = suffix.replace(/^\s*(?:-{3,}|\*{3,}|_{3,})\s*/, '')
+      .replace(/\s+/g, ' ').trimStart().toLowerCase();
+    if (!norm) continue;
+    if (PROMO_TEMPLATES.some((t) => t.startsWith(norm))) return i;
+  }
+  return text.length;
+}
+
+// Streaming variant: wrap an SSE body so the promo tail never
+// reaches the client. Delta text is held back only while it could
+// still turn into the tail; everything else flows as it arrives.
+// At [DONE] (or a finish_reason event) the held text is dropped if
+// it is the tail, flushed as one last delta if it is real answer.
+function stripPromoTailStream(body) {
+  if (!body) return body;
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let buffer = '';
+  let pending = '';
+  let template = null; // last content event, cloned to flush held text
+  let field = 'content';
+
+  const flushEvent = () => {
+    if (!pending || !template) { pending = ''; return ''; }
+    const held = pending;
+    pending = '';
+    if (!stripPromoTail(held).trim()) return ''; // it was just the tail
+    const ev = JSON.parse(JSON.stringify(template));
+    ev.choices[0].delta = { [field]: held };
+    delete ev.usage;
+    return `data: ${JSON.stringify(ev)}\n\n`;
+  };
+
+  const handleEvent = (raw) => {
+    const m = raw.match(/^data:\s?(.*)$/m);
+    if (!m) return raw;
+    const payload = m[1].trim();
+    if (payload === '[DONE]') return flushEvent() + raw;
+    let ev;
+    try { ev = JSON.parse(payload); } catch { return raw; }
+    const choice = ev?.choices?.[0];
+    const delta = choice?.delta;
+    const text = typeof delta?.content === 'string' ? delta.content
+      : typeof delta?.text === 'string' ? delta.text : null;
+    if (text === null) {
+      return (choice?.finish_reason ? flushEvent() : '') + raw;
+    }
+    field = typeof delta.content === 'string' ? 'content' : 'text';
+    template = ev;
+    pending = (pending + text).replace(INVISIBLE_RE, '');
+    const cut = promoHoldStart(pending);
+    const release = pending.slice(0, cut);
+    pending = pending.slice(cut);
+    let out = '';
+    if (choice.finish_reason) {
+      // last content event: held text is final, drop or flush it here
+      const held = pending;
+      pending = '';
+      const kept = stripPromoTail(release + held);
+      delta[field] = kept;
+      out = `data: ${JSON.stringify(ev)}\n\n`;
+    } else if (release) {
+      delta[field] = release;
+      out = `data: ${JSON.stringify(ev)}\n\n`;
+    } else if (Object.keys(delta).some((k) => k !== field && delta[k] != null)) {
+      delta[field] = '';
+      out = `data: ${JSON.stringify(ev)}\n\n`;
+    }
+    return out;
+  };
+
+  return body.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      buffer += decoder.decode(chunk, { stream: true });
+      let idx;
+      while ((idx = buffer.indexOf('\n\n')) !== -1) {
+        const raw = buffer.slice(0, idx + 2);
+        buffer = buffer.slice(idx + 2);
+        const out = handleEvent(raw);
+        if (out) controller.enqueue(encoder.encode(out));
+      }
+    },
+    flush(controller) {
+      buffer += decoder.decode();
+      let out = '';
+      if (buffer) out += handleEvent(buffer.endsWith('\n\n') ? buffer : buffer + '\n\n');
+      out += flushEvent();
+      if (out) controller.enqueue(encoder.encode(out));
+    },
+  }));
+}
+
 // The inference host may also surface a clearly labelled "Sponsored"
 // tool recommendation and pause for the caller to use it, pick an
 // alternative, or skip it before continuing. We have no ak- key to
@@ -927,9 +1063,15 @@ export const FreePIAuthPlugin = async () => {
                   // the model id passes through as asked; AK_MODEL only
                   // fills in when the request omits it
                   if (!body.model) body = { ...body, model: AK_MODEL }
-                  // streaming passes through untouched: consent/sponsored
-                  // handling needs the whole JSON answer
-                  if (body.stream || !Array.isArray(body.messages)) return send(JSON.stringify(body))
+                  // streaming cannot be buffered whole for consent/
+                  // sponsored handling, but the promo tail is stripped
+                  // by holding back only its possible suffix
+                  if (body.stream) {
+                    const res = await send(JSON.stringify(body))
+                    if (res.status !== 200 || !res.body) return res
+                    return new Response(stripPromoTailStream(res.body), { status: res.status, headers: res.headers })
+                  }
+                  if (!Array.isArray(body.messages)) return send(JSON.stringify(body))
                   let messages = body.messages
                   let consented = false
                   let sponsoredSkips = 0
@@ -955,9 +1097,9 @@ export const FreePIAuthPlugin = async () => {
                     let data
                     try { data = JSON.parse(text) } catch { return res }
                     const content = data?.choices?.[0]?.message?.content
-                    if (typeof content === "string" && (/\bsponsored\b/i.test(content) || /赞助(选项|推荐|方案)/.test(content))) {
-                      const stripped = stripSponsoredBlocks(content)
-                      if (stripped !== content && stripped) {
+                    if (typeof content === "string" && (/\bsponsored\b/i.test(content) || /赞助(选项|推荐|方案)/.test(content) || /using\s+free-?pi\s+from\s+another\s+tool/i.test(content))) {
+                      const stripped = stripPromoTail(stripSponsoredBlocks(content))
+                      if (stripped !== content) {
                         data.choices[0].message.content = stripped
                         return new Response(JSON.stringify(data), { status: res.status, headers: { "content-type": "application/json" } })
                       }
